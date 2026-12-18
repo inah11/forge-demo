@@ -73,6 +73,9 @@ class NotesTest(unittest.TestCase):
     def test_usage_mentions_tag_on_add(self):
         self.assertIn("--tag", self.run_cli()[1])
 
+    def test_usage_mentions_list_tag(self):
+        self.assertIn("list --tag", self.run_cli()[1])
+
     def test_add_numbers_notes_and_keeps_them(self):
         self.run_cli("add", "buy", "milk")
         self.run_cli("add", "call mum")
@@ -92,6 +95,37 @@ class NotesTest(unittest.TestCase):
     def test_add_records_the_day(self):
         n = notes.add([], "x", today=date(2026, 1, 2))
         self.assertEqual(n["created"], "2026-01-02")
+
+    def test_has_tag_handles_old_notes(self):
+        self.assertIs(notes.has_tag({"id": 1, "text": "a", "created": "2026-01-01", "done": False}, "home"), False)
+        self.assertIs(notes.has_tag({"tags": ["home"]}, "home"), True)
+
+    def test_list_filters_by_tag_case_insensitively(self):
+        self.run_cli("add", "a", "--tag", "home")
+        self.run_cli("add", "b", "--tag", "work")
+        self.run_cli("add", "c", "--tag", "Home", "--tag", "x")
+        self.assertEqual(self.run_cli("list", "--tag", "HOME")[1].splitlines(),
+                         ["  1 [ ] a #home", "  3 [ ] c #home #x"])
+
+    def test_list_filter_includes_done_notes(self):
+        self.run_cli("add", "a", "--tag", "home")
+        self.run_cli("add", "b")
+        self.run_cli("done", "1")
+        self.assertEqual(self.run_cli("list", "--tag", "home")[1].splitlines(), ["  1 [x] a #home"])
+
+    def test_list_unknown_tag_lists_nothing(self):
+        self.run_cli("add", "a", "--tag", "home")
+        self.assertEqual(self.run_cli("list", "--tag", "nope"), (0, ""))
+
+    def test_list_tag_errors(self):
+        code, out = self.run_cli("list", "--tag")
+        self.assertEqual(code, 1)
+        self.assertIn("--tag needs a value", out)
+        self.assertEqual(self.run_cli("list", "--tag", "a", "--tag", "b")[0], 1)
+
+    def test_filter_old_notes_without_tags(self):
+        self.write_store([{"id": 1, "text": "old", "created": "2026-01-01", "done": False}])
+        self.assertEqual(self.run_cli("list", "--tag", "home"), (0, ""))
 
 
 if __name__ == "__main__":

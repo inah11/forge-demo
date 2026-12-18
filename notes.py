@@ -3,6 +3,7 @@
 
   notes add "buy milk" --tag home   add a note, optionally tagged (repeat --tag)
   notes list               list notes, oldest first
+  notes list --tag home     list only notes tagged home
   notes done 2             mark note 2 done
   notes rm 2               delete note 2
 """
@@ -52,6 +53,10 @@ def tags_of(note):
     return note.get("tags", [])
 
 
+def has_tag(note, tag):
+    return tag in tags_of(note)
+
+
 def add(notes, text, today=None, tags=()):
     if not text.strip():
         raise ValueError("a note needs some text")
@@ -86,8 +91,13 @@ def main(argv):
             rest, raw = split_tags(args)
             print(render(add(notes, " ".join(rest), tags=raw)))
         elif cmd == "list":
+            _, raw = split_tags(args)
+            if len(raw) > 1:
+                raise ValueError("list takes at most one --tag")
+            wanted = normalize_tag(raw[0]) if raw else None
             for n in notes:
-                print(render(n))
+                if wanted is None or has_tag(n, wanted):
+                    print(render(n))
             return 0
         elif cmd == "done":
             find(notes, int(args[0]))["done"] = True
