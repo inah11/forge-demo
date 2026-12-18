@@ -4,7 +4,10 @@ A tiny command-line notebook, used to demonstrate [forge](https://github.com/ina
 
 ```
 python3 notes.py add "buy milk"
+python3 notes.py add "buy milk" --tag home --tag errands
 python3 notes.py list
+python3 notes.py list --tag home
+python3 notes.py tags
 python3 notes.py done 1
 ```
 
