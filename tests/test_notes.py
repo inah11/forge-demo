@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -22,6 +23,55 @@ class NotesTest(unittest.TestCase):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             code = notes.main(list(argv))
         return code, out.getvalue()
+
+    def write_store(self, data):
+        Path(os.environ["NOTES_FILE"]).write_text(json.dumps(data))
+
+    def stored(self):
+        return json.loads(Path(os.environ["NOTES_FILE"]).read_text())
+
+    def test_normalize_tag_strips_space_hash_and_case(self):
+        self.assertEqual(notes.normalize_tag("  #Home "), "home")
+
+    def test_add_stores_lowercased_deduplicated_tags(self):
+        code, _ = self.run_cli("add", "buy", "milk", "--tag", "Home", "--tag", "errands", "--tag", "HOME")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.stored()[0]["text"], "buy milk")
+        self.assertEqual(self.stored()[0]["tags"], ["home", "errands"])
+
+    def test_tag_may_come_before_text(self):
+        self.run_cli("add", "--tag", "home", "buy", "milk")
+        self.assertEqual(self.stored()[0]["text"], "buy milk")
+        self.assertEqual(self.stored()[0]["tags"], ["home"])
+
+    def test_add_echoes_tags(self):
+        self.assertEqual(self.run_cli("add", "buy milk", "--tag", "home", "--tag", "errands"),
+                         (0, "  1 [ ] buy milk #home #errands\n"))
+
+    def test_list_shows_tags_after_text(self):
+        self.run_cli("add", "buy milk", "--tag", "home", "--tag", "errands")
+        self.run_cli("add", "call mum")
+        self.assertEqual(self.run_cli("list")[1].splitlines(),
+                         ["  1 [ ] buy milk #home #errands", "  2 [ ] call mum"])
+
+    def test_bad_tags_are_errors_and_nothing_saved(self):
+        self.assertEqual(self.run_cli("add", "x", "--tag", "")[0], 1)
+        self.assertEqual(self.run_cli("add", "x", "--tag", "a b")[0], 1)
+        self.assertEqual(self.run_cli("add", "x", "--tag", "#")[0], 1)
+        code, out = self.run_cli("add", "x", "--tag")
+        self.assertEqual(code, 1)
+        self.assertIn("--tag needs a value", out)
+        self.assertEqual(self.run_cli("list"), (0, ""))
+
+    def test_old_notes_without_tags_load_and_list(self):
+        self.write_store([{"id": 1, "text": "old", "created": "2026-01-01", "done": False}])
+        self.assertEqual(self.run_cli("list")[1].splitlines(), ["  1 [ ] old"])
+        self.assertEqual(self.run_cli("add", "new", "--tag", "home")[0], 0)
+        self.assertEqual(self.run_cli("list")[1].splitlines(), ["  1 [ ] old", "  2 [ ] new #home"])
+        self.assertNotIn("tags", self.stored()[0])
+
+    def test_usage_mentions_tag_on_add(self):
+        self.assertIn("--tag", self.run_cli()[1])
 
     def test_add_numbers_notes_and_keeps_them(self):
         self.run_cli("add", "buy", "milk")
