@@ -1,0 +1,265 @@
+{
+  "title": "Tags: tag notes, filter the list by tag, count notes per tag",
+  "ready": true,
+  "questions": [],
+  "context": {
+    "key_files": [
+      "notes.py: the whole app (stdlib only). load/save JSON at notes.py:20-26, add() at notes.py:29-35 rejects empty text with ValueError, render() at notes.py:45-46 is shared by `add` echo and `list`, main() dispatch at notes.py:49-73 turns ValueError/KeyError/IndexError into 'error: ...' on stderr with exit 1 and no save. `list` returns 0 before save at notes.py:58-61. The usage text is the module docstring at notes.py:1-8, printed by main([]).",
+      "tests/test_notes.py: the only test file. unittest.TestCase NotesTest; setUp points NOTES_FILE at a temp dir (tests/test_notes.py:15-18); run_cli(*argv) returns (exit_code, combined stdout+stderr) (tests/test_notes.py:20-24).",
+      "README.md: usage examples (README.md:5-9) and the test command `python3 -m unittest discover -s tests` (README.md:13). It also says 'Standard library only' (README.md:11).",
+      ".gitignore: ignores __pycache__/ only"
+    ],
+    "conventions": [
+      "Tests: stdlib unittest, one class NotesTest in tests/test_notes.py. Tests are named test_<behaviour> in snake_case and drive the CLI through self.run_cli(...), asserting on (code, out.splitlines()) (tests/test_notes.py:26-40). Pure functions are tested directly as notes.<fn>(...) (tests/test_notes.py:42-44).",
+      "Errors: domain functions raise ValueError/KeyError with a lower-case message (notes.py:31, notes.py:42). main() catches them, prints 'error: <msg>' to stderr and returns 1 without saving (notes.py:69-71). Unknown command returns 2 (notes.py:66-68).",
+      "Read-only commands (`list`) print and `return 0` inside the try, so they never call save() (notes.py:58-61). New read-only commands copy this.",
+      "Notes are plain dicts with keys id/text/created/done and are serialized as JSON with indent=2 (notes.py:26, notes.py:32-33). Dependencies are stdlib only (README.md:11).",
+      "Output format comes from render(): f\"{id:>3} [{x| }] {text}\" (notes.py:46), e.g. '  1 [ ] buy milk' (tests/test_notes.py:31).",
+      "The repo has no lint command and no third-party tooling. 'Green' means the full unittest run passes."
+    ],
+    "test_cmd_single": "python3 -m unittest discover -s tests -k <test_method_name>"
+  },
+  "decisions": {
+    "note": "These are the tech-lead answers to the four refinement questions. Every subtask relies on them, and workers must not deviate.",
+    "tag_validation": "normalize_tag(raw) does strip(), then lstrip('#'), then lower(). If the result is empty, raise ValueError('a tag needs a name'). If the result contains any whitespace or a '#', raise ValueError(f\"bad tag: {raw!r}\"). main() turns both into exit 1, and nothing is saved.",
+    "missing_value": "A `--tag` given as the last argument (no value) raises ValueError('--tag needs a value'), in both `add` and `list`, so the exit code is 1. The token after `--tag` is always taken as its value, verbatim.",
+    "flag_position": "In `add`, `--tag VALUE` pairs may appear anywhere, before, between or after the text words. All remaining tokens are joined with ' ' to form the text. Only the two-token form `--tag VALUE` is recognised.",
+    "add_echo": "`add` keeps printing render(note), so its echo now includes tags: '  1 [ ] buy milk #home #errands'.",
+    "tag_order_and_dedup": "Tags are stored in first-seen order after normalization, with duplicates dropped. New notes always get a 'tags' list, which may be empty. Old notes are never rewritten to add the field.",
+    "list_filter": "`list --tag X` normalizes X with normalize_tag, so 'HOME' and '#home' both match 'home'. Done notes are included. More than one --tag on `list` raises ValueError('list takes at most one --tag'), exit 1. Other stray `list` args are ignored, as today.",
+    "tags_command": "`notes tags` counts done and not-done notes alike. Each line is '<tag> <count>', sorted by count descending, then tag ascending. When no note has tags it prints nothing and exits 0. Extra args are ignored. It never saves.",
+    "old_files": "Code reads tags only through tags_of(note) == note.get('tags', []). It never indexes note['tags'] directly."
+  },
+  "subtasks": [
+    {
+      "id": "tags-on-add-and-render",
+      "goal": "`add` accepts repeatable `--tag` anywhere in its args, validates, lower-cases and de-duplicates tags, and stores them. render() appends ' #t1 #t2' for tagged notes. Old notes without a 'tags' field still load and list.",
+      "complexity": "medium",
+      "files": [
+        "notes.py",
+        "tests/test_notes.py"
+      ],
+      "interfaces": [
+        "def normalize_tag(raw: str) -> str  in notes.py: rules per decisions.tag_validation",
+        "def split_tags(args: list[str]) -> tuple[list[str], list[str]]  in notes.py: returns (remaining_args, raw_tag_values) in order; raises ValueError('--tag needs a value') if '--tag' is the last token",
+        "def tags_of(note: dict) -> list[str]  in notes.py: return note.get('tags', [])",
+        "def add(notes, text, today=None, tags=()) -> dict  in notes.py (changed signature, default keeps existing callers working): validate text first (unchanged message), then normalized = [normalize_tag(t) for t in tags], de-duplicated in first-seen order; note dict gains key 'tags': list[str] (always present, possibly [])",
+        "def render(note) -> str  in notes.py (changed): existing string, plus (' ' + ' '.join('#' + t for t in tags_of(note))) only when tags_of(note) is non-empty",
+        "main(): `add` branch becomes: rest, raw = split_tags(args); print(render(add(notes, ' '.join(rest), tags=raw)))",
+        "test helpers in tests/test_notes.py NotesTest: def write_store(self, data: list) -> None (writes json.dumps(data) to os.environ['NOTES_FILE']); def stored(self) -> list (json.loads of that file)"
+      ],
+      "tests_to_write": [
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_normalize_tag_strips_space_hash_and_case",
+          "asserts": "notes.normalize_tag('  #Home ') == 'home'"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_add_stores_lowercased_deduplicated_tags",
+          "asserts": "run_cli('add','buy','milk','--tag','Home','--tag','errands','--tag','HOME') returns code 0; self.stored()[0]['text'] == 'buy milk' and self.stored()[0]['tags'] == ['home','errands']"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tag_may_come_before_text",
+          "asserts": "run_cli('add','--tag','home','buy','milk'); stored()[0] has text 'buy milk' and tags ['home']"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_add_echoes_tags",
+          "asserts": "run_cli('add','buy milk','--tag','home','--tag','errands') == (0, '  1 [ ] buy milk #home #errands\\n')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_list_shows_tags_after_text",
+          "asserts": "after add 'buy milk' --tag home --tag errands and add 'call mum', run_cli('list')[1].splitlines() == ['  1 [ ] buy milk #home #errands', '  2 [ ] call mum']"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_bad_tags_are_errors_and_nothing_saved",
+          "asserts": "run_cli('add','x','--tag','')[0] == 1; run_cli('add','x','--tag','a b')[0] == 1; run_cli('add','x','--tag','#')[0] == 1; code, out = run_cli('add','x','--tag') gives code == 1 and '--tag needs a value' in out; finally run_cli('list') == (0, '')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_old_notes_without_tags_load_and_list",
+          "asserts": "write_store([{'id':1,'text':'old','created':'2026-01-01','done':False}]); run_cli('list')[1].splitlines() == ['  1 [ ] old']; run_cli('add','new','--tag','home')[0] == 0; run_cli('list')[1].splitlines() == ['  1 [ ] old', '  2 [ ] new #home']; 'tags' not in stored()[0]"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_usage_mentions_tag_on_add",
+          "asserts": "'--tag' in run_cli()[1]"
+        }
+      ],
+      "steps": [
+        "1. In tests/test_notes.py add `import json` to the imports and add the helpers write_store/stored to NotesTest as in interfaces. Then add test_normalize_tag_strips_space_hash_and_case. Run `python3 -m unittest discover -s tests -k test_normalize_tag_strips_space_hash_and_case`; expect ERROR (AttributeError: module 'notes' has no attribute 'normalize_tag').",
+        "2. Add normalize_tag() to notes.py directly above add(), per decisions.tag_validation. Run the same single test; expect PASS.",
+        "3. Add test_add_stores_lowercased_deduplicated_tags, test_tag_may_come_before_text and test_add_echoes_tags. Run each with `python3 -m unittest discover -s tests -k <name>`; expect FAIL (tags end up in the text or there is no 'tags' key).",
+        "4. In notes.py add split_tags() and tags_of() above add(). Change add() to take tags=() and store 'tags' per interfaces. Change render() per interfaces. Change the `add` branch of main() (notes.py:56-57) per interfaces. Run the three tests; expect PASS.",
+        "5. Add test_list_shows_tags_after_text, test_bad_tags_are_errors_and_nothing_saved and test_old_notes_without_tags_load_and_list. Run each singly. They should PASS already. If one fails, fix only notes.py until it passes. Do not change the test's expected values.",
+        "6. Add test_usage_mentions_tag_on_add. Run it; expect FAIL.",
+        "7. In the notes.py module docstring, change the add line to `  notes add \"buy milk\" --tag home   add a note, optionally tagged (repeat --tag)`. Run it; expect PASS.",
+        "8. Run `python3 -m unittest discover -s tests`; expect all tests OK, including the 4 pre-existing tests unchanged."
+      ],
+      "acceptance": [
+        "`python3 -m unittest discover -s tests` exits 0",
+        "`python3 -m unittest discover -s tests -k test_old_notes_without_tags_load_and_list` exits 0",
+        "`python3 -m unittest discover -s tests -k test_bad_tags_are_errors_and_nothing_saved` exits 0",
+        "`grep -n \"note\\['tags'\\]\\|note\\[\\\"tags\\\"\\]\" notes.py` finds no match outside add() (reads go through tags_of)"
+      ],
+      "out_of_scope": [
+        "`list --tag` filtering and the `tags` command (later subtasks)",
+        "tags on done/rm, removing or renaming tags",
+        "a `--tag=value` form, argparse, or any third-party dependency",
+        "rewriting old notes to add a 'tags' field",
+        "README.md changes"
+      ],
+      "depends_on": []
+    },
+    {
+      "id": "list-filter-by-tag",
+      "goal": "`list --tag X` prints only notes that have the normalized tag X, including done notes and notes from old files. An unknown tag prints nothing and exits 0. A missing value or repeated --tag exits 1.",
+      "complexity": "low",
+      "files": [
+        "notes.py",
+        "tests/test_notes.py"
+      ],
+      "interfaces": [
+        "def has_tag(note: dict, tag: str) -> bool  in notes.py: tag in tags_of(note) (tag is already normalized)",
+        "main(): `list` branch becomes: rest, raw = split_tags(args); if len(raw) > 1: raise ValueError('list takes at most one --tag'); wanted = normalize_tag(raw[0]) if raw else None; print render(n) for each n in notes where wanted is None or has_tag(n, wanted); return 0"
+      ],
+      "tests_to_write": [
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_has_tag_handles_old_notes",
+          "asserts": "notes.has_tag({'id':1,'text':'a','created':'2026-01-01','done':False}, 'home') is False and notes.has_tag({'tags':['home']}, 'home') is True"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_list_filters_by_tag_case_insensitively",
+          "asserts": "after add 'a' --tag home, add 'b' --tag work, add 'c' --tag Home --tag x, run_cli('list','--tag','HOME')[1].splitlines() == ['  1 [ ] a #home', '  3 [ ] c #home #x']"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_list_filter_includes_done_notes",
+          "asserts": "after add 'a' --tag home and done 1, run_cli('list','--tag','home')[1].splitlines() == ['  1 [x] a #home']"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_list_unknown_tag_lists_nothing",
+          "asserts": "after add 'a' --tag home, run_cli('list','--tag','nope') == (0, '')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_list_tag_errors",
+          "asserts": "code, out = run_cli('list','--tag') gives code == 1 and '--tag needs a value' in out; run_cli('list','--tag','a','--tag','b')[0] == 1"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_filter_old_notes_without_tags",
+          "asserts": "write_store([{'id':1,'text':'old','created':'2026-01-01','done':False}]); run_cli('list','--tag','home') == (0, '')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_usage_mentions_list_tag",
+          "asserts": "'list --tag' in run_cli()[1]"
+        }
+      ],
+      "steps": [
+        "1. Add test_has_tag_handles_old_notes to tests/test_notes.py. Run `python3 -m unittest discover -s tests -k test_has_tag_handles_old_notes`; expect ERROR (no attribute 'has_tag').",
+        "2. Add has_tag() to notes.py directly below tags_of(). Run it; expect PASS.",
+        "3. Add test_list_filters_by_tag_case_insensitively, test_list_filter_includes_done_notes, test_list_unknown_tag_lists_nothing, test_list_tag_errors and test_filter_old_notes_without_tags. Run each singly; expect FAIL for the filter and error tests, because `list` currently ignores args.",
+        "4. Replace the `list` branch of main() per interfaces. Keep `return 0` inside the try so the ValueErrors reach the existing except and list never saves. Run each test from step 3; expect PASS.",
+        "5. Add test_usage_mentions_list_tag. Run it; expect FAIL.",
+        "6. Add the docstring line `  notes list --tag home     list only notes tagged home` below the `notes list` line in notes.py. Run it; expect PASS.",
+        "7. Run `python3 -m unittest discover -s tests`; expect all OK."
+      ],
+      "acceptance": [
+        "`python3 -m unittest discover -s tests` exits 0",
+        "`python3 -m unittest discover -s tests -k test_list_unknown_tag_lists_nothing` exits 0",
+        "`python3 -m unittest discover -s tests -k test_filter_old_notes_without_tags` exits 0"
+      ],
+      "out_of_scope": [
+        "filtering by several tags at once (AND/OR)",
+        "the `tags` command",
+        "changing add(), render() or normalize_tag() behaviour",
+        "README.md changes"
+      ],
+      "depends_on": [
+        "tags-on-add-and-render"
+      ]
+    },
+    {
+      "id": "tags-command",
+      "goal": "`notes tags` prints '<tag> <count>' lines, sorted by count descending and then alphabetically, counting done and old notes. It prints nothing (exit 0) when there are no tags. README documents tags.",
+      "complexity": "low",
+      "files": [
+        "notes.py",
+        "tests/test_notes.py",
+        "README.md"
+      ],
+      "interfaces": [
+        "def tag_counts(notes: list) -> list[tuple[str, int]]  in notes.py: count each note once per distinct tag (iterate set(tags_of(n))), return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))",
+        "main(): new branch `elif cmd == \"tags\":` placed after the `list` branch: for tag, count in tag_counts(notes): print(f\"{tag} {count}\"); return 0"
+      ],
+      "tests_to_write": [
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tag_counts_sorts_by_count_then_name",
+          "asserts": "notes.tag_counts([{'tags':['b']}, {'tags':['a']}, {'tags':['b','c']}, {}]) == [('b',2), ('a',1), ('c',1)]"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tags_command_prints_counts",
+          "asserts": "after add 'a' --tag home --tag errands, add 'b' --tag home, add 'c' --tag work, add 'd' --tag Errands, run_cli('tags') == (0, 'errands 2\\nhome 2\\nwork 1\\n')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tags_counts_done_notes",
+          "asserts": "after add 'a' --tag home, add 'b' --tag home, done 1, run_cli('tags') == (0, 'home 2\\n')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tags_with_no_tags_prints_nothing",
+          "asserts": "run_cli('tags') == (0, '') on an empty store, and again == (0, '') after add 'untagged'"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_tags_with_old_notes",
+          "asserts": "write_store([{'id':1,'text':'old','created':'2026-01-01','done':False}]); run_cli('add','new','--tag','home'); run_cli('tags') == (0, 'home 1\\n')"
+        },
+        {
+          "file": "tests/test_notes.py",
+          "name": "test_usage_mentions_tags_command",
+          "asserts": "'notes tags' in run_cli()[1]"
+        }
+      ],
+      "steps": [
+        "1. Add test_tag_counts_sorts_by_count_then_name to tests/test_notes.py. Run `python3 -m unittest discover -s tests -k test_tag_counts_sorts_by_count_then_name`; expect ERROR (no attribute 'tag_counts').",
+        "2. Add tag_counts() to notes.py below has_tag(), per interfaces. Run it; expect PASS.",
+        "3. Add test_tags_command_prints_counts, test_tags_counts_done_notes, test_tags_with_no_tags_prints_nothing and test_tags_with_old_notes. Run each singly; expect FAIL (exit 2, 'unknown command: tags').",
+        "4. Add the `tags` branch to main() per interfaces. Run each test from step 3; expect PASS.",
+        "5. Add test_usage_mentions_tags_command. Run it; expect FAIL.",
+        "6. Add the docstring line `  notes tags                count notes per tag, most used first` below the `notes rm 2` line in notes.py. Run it; expect PASS.",
+        "7. In README.md, inside the existing code block (README.md:5-9), add the lines `python3 notes.py add \"buy milk\" --tag home --tag errands`, `python3 notes.py list --tag home` and `python3 notes.py tags`. Do not change anything else in README.md.",
+        "8. Run `python3 -m unittest discover -s tests`; expect all OK."
+      ],
+      "acceptance": [
+        "`python3 -m unittest discover -s tests` exits 0",
+        "`python3 -m unittest discover -s tests -k test_tags_command_prints_counts` exits 0",
+        "`grep -c 'notes.py tags' README.md` prints 1"
+      ],
+      "out_of_scope": [
+        "removing or renaming tags",
+        "options on `tags` (e.g. filtering by done)",
+        "changing add/list behaviour from earlier subtasks"
+      ],
+      "depends_on": [
+        "list-filter-by-tag"
+      ]
+    }
+  ],
+  "_repo": "forge-demo",
+  "_key": "1",
+  "_status": "approved",
+  "_updated": "2026-12-18T15:50:29Z"
+}
