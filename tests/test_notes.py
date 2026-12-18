@@ -127,6 +127,36 @@ class NotesTest(unittest.TestCase):
         self.write_store([{"id": 1, "text": "old", "created": "2026-01-01", "done": False}])
         self.assertEqual(self.run_cli("list", "--tag", "home"), (0, ""))
 
+    def test_tag_counts_sorts_by_count_then_name(self):
+        self.assertEqual(notes.tag_counts([{'tags': ['b']}, {'tags': ['a']}, {'tags': ['b', 'c']}, {}]),
+                         [('b', 2), ('a', 1), ('c', 1)])
+
+    def test_tags_command_prints_counts(self):
+        self.run_cli("add", "a", "--tag", "home", "--tag", "errands")
+        self.run_cli("add", "b", "--tag", "home")
+        self.run_cli("add", "c", "--tag", "work")
+        self.run_cli("add", "d", "--tag", "Errands")
+        self.assertEqual(self.run_cli("tags"), (0, 'errands 2\nhome 2\nwork 1\n'))
+
+    def test_tags_counts_done_notes(self):
+        self.run_cli("add", "a", "--tag", "home")
+        self.run_cli("add", "b", "--tag", "home")
+        self.run_cli("done", "1")
+        self.assertEqual(self.run_cli("tags"), (0, 'home 2\n'))
+
+    def test_tags_with_no_tags_prints_nothing(self):
+        self.assertEqual(self.run_cli("tags"), (0, ''))
+        self.run_cli("add", "untagged")
+        self.assertEqual(self.run_cli("tags"), (0, ''))
+
+    def test_tags_with_old_notes(self):
+        self.write_store([{'id': 1, 'text': 'old', 'created': '2026-01-01', 'done': False}])
+        self.run_cli('add', 'new', '--tag', 'home')
+        self.assertEqual(self.run_cli('tags'), (0, 'home 1\n'))
+
+    def test_usage_mentions_tags_command(self):
+        self.assertIn('notes tags', self.run_cli()[1])
+
 
 if __name__ == "__main__":
     unittest.main()

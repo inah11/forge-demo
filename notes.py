@@ -6,6 +6,7 @@
   notes list --tag home     list only notes tagged home
   notes done 2             mark note 2 done
   notes rm 2               delete note 2
+  notes tags                count notes per tag, most used first
 """
 import json
 import os
@@ -57,6 +58,14 @@ def has_tag(note, tag):
     return tag in tags_of(note)
 
 
+def tag_counts(notes):
+    counts = {}
+    for n in notes:
+        for tag in set(tags_of(n)):
+            counts[tag] = counts.get(tag, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
 def add(notes, text, today=None, tags=()):
     if not text.strip():
         raise ValueError("a note needs some text")
@@ -98,6 +107,10 @@ def main(argv):
             for n in notes:
                 if wanted is None or has_tag(n, wanted):
                     print(render(n))
+            return 0
+        elif cmd == "tags":
+            for tag, count in tag_counts(notes):
+                print(f"{tag} {count}")
             return 0
         elif cmd == "done":
             find(notes, int(args[0]))["done"] = True
